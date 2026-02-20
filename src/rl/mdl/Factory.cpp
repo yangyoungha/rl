@@ -46,5 +46,13 @@ namespace rl
 			this->load(filename, model.get());
 			return model;
 		}
+
+		::std::shared_ptr<Model>
+		Factory::create(const ::std::string& buffer, const ::std::string& url)
+		{
+			::std::shared_ptr<Model> model = ::std::make_shared<Dynamic>();
+			this->load(buffer, url, model.get());
+			return model;
+		}
 	}
 }

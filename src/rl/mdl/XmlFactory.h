@@ -41,6 +41,8 @@ namespace rl
 			virtual ~XmlFactory();
 			
 			void load(const ::std::string& filename, Model* model);
+
+			void load(const ::std::string& buffer, const ::std::string& url, Model* model);
 			
 		protected:
 			

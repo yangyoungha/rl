@@ -45,8 +45,12 @@ namespace rl
 			virtual ~Factory();
 			
 			virtual ::std::shared_ptr<Model> create(const ::std::string& filename);
+
+			virtual ::std::shared_ptr<Model> create(const ::std::string& buffer, const ::std::string& url);
 			
 			virtual void load(const ::std::string& filename, Model* model) = 0;
+
+			virtual void load(const ::std::string& buffer, const ::std::string& url, Model* model) = 0;
 			
 		protected:
 			

@@ -45,6 +45,8 @@ namespace rl
 			void load(const ::std::string& filename, Scene* scene);
 			
 			void load(const ::std::string& filename, Scene* scene, const bool& doBoundingBoxPoints, const bool& doPoints);
+
+			void load(const ::std::string& buffer, const ::std::string& url, Scene* scene);
 			
 		protected:
 			

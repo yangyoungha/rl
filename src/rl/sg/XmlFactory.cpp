@@ -24,6 +24,7 @@
 // POSSIBILITY OF SUCH DAMAGE.
 //
 
+#include <chrono>
 #include <Inventor/SoPrimitiveVertex.h>
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
@@ -31,12 +32,14 @@
 #include <Inventor/VRMLnodes/SoVRMLGeometry.h>
 #include <Inventor/VRMLnodes/SoVRMLGroup.h>
 #include <Inventor/VRMLnodes/SoVRMLTransform.h>
+#include <mutex>
 #include <rl/xml/Attribute.h>
 #include <rl/xml/Document.h>
 #include <rl/xml/DomParser.h>
 #include <rl/xml/Node.h>
 #include <rl/xml/Object.h>
 #include <rl/xml/Path.h>
+#include <thread>
 
 #include "Body.h"
 #include "Exception.h"
@@ -44,6 +47,8 @@
 #include "Scene.h"
 #include "Shape.h"
 #include "XmlFactory.h"
+
+std::mutex mtx;
 
 namespace rl
 {
@@ -238,7 +243,11 @@ namespace rl
 							
 							::SoVRMLShape* shapeVrmlShape = static_cast<::SoVRMLShape*>(static_cast<::SoFullPath*>(shapeSearchAction.getPaths()[l])->getTail());
 							
+							mtx.lock();
+
 							Shape* shape = body->create(shapeVrmlShape);
+
+							mtx.unlock();
 							
 							shape->setName(shapeVrmlShape->getName().getString());
 							
@@ -281,6 +290,170 @@ namespace rl
 					}
 				}
 				
+				root->unref();
+			}
+		}
+
+		void
+		XmlFactory::load(const ::std::string& buffer, const ::std::string& url, Scene* scene)
+		{
+			::rl::xml::DomParser parser;
+			::rl::xml::Document document = parser.readMemory(buffer, url, "", XML_PARSE_NOENT | XML_PARSE_XINCLUDE);
+			document.substitute(XML_PARSE_NOENT | XML_PARSE_XINCLUDE);
+			::rl::xml::Path path(document);
+			::rl::xml::NodeSet scenes = path.eval("(/rl/sg|/rlsg)/scene").getValue<::rl::xml::NodeSet>();
+			if (scenes.empty())
+			{
+				throw Exception("rl::sg::XmlFactory::load() - No scenes found in file");
+			}
+			::SoDB::init();
+			for (int i = 0; i < ::std::min(1, scenes.size()); ++i)
+			{
+				::rl::xml::Path path(document, scenes[i]);
+				::SoInput input;
+				if (!input.openFile(scenes[i].getLocalPath(scenes[i].getProperty("href")).c_str(), true))
+				{
+					throw Exception("rl::sg::XmlFactory::load() - Failed to open buffer");
+				}
+				::SoVRMLGroup* root = ::SoDB::readAllVRML(&input);
+				if (nullptr == root)
+				{
+					throw Exception("rl::sg::XmlFactory::load() - Failed to read buffer");
+				}
+				::SbViewportRegion viewportRegion;
+				root->ref();
+				// model
+				::rl::xml::NodeSet models = path.eval("model").getValue<::rl::xml::NodeSet>();
+				for (int j = 0; j < models.size(); ++j)
+				{
+					::rl::xml::Path path(document, models[j]);
+					::SoSearchAction modelSearchAction;
+					modelSearchAction.setName(models[j].getProperty("name").c_str());
+					modelSearchAction.apply(root);
+					if (nullptr == modelSearchAction.getPath())
+					{
+						continue;
+					}
+					Model* model = scene->create();
+					model->setName(models[j].getProperty("name"));
+					// body
+					::rl::xml::NodeSet bodies = path.eval("body").getValue<::rl::xml::NodeSet>();
+					for (int k = 0; k < bodies.size(); ++k)
+					{
+						::rl::xml::Path path(document, bodies[k]);
+						::SoSearchAction bodySearchAction;
+						bodySearchAction.setName(bodies[k].getProperty("name").c_str());
+						bodySearchAction.apply(static_cast<::SoFullPath*>(modelSearchAction.getPath())->getTail());
+						if (nullptr == bodySearchAction.getPath())
+						{
+							continue;
+						}
+						Body* body = model->create();
+						body->setName(bodies[k].getProperty("name"));
+						::SoSearchAction pathSearchAction;
+						pathSearchAction.setNode(static_cast<::SoFullPath*>(bodySearchAction.getPath())->getTail());
+						pathSearchAction.apply(root);
+						::SoGetMatrixAction bodyGetMatrixAction(viewportRegion);
+						bodyGetMatrixAction.apply(static_cast<::SoFullPath*>(pathSearchAction.getPath()));
+						::SbMatrix bodyMatrix = bodyGetMatrixAction.getMatrix();
+						if (!scene->isScalingSupported())
+						{
+							::SbVec3f bodyTranslation;
+							::SbRotation bodyRotation;
+							::SbVec3f bodyScaleFactor;
+							::SbRotation bodyScaleOrientation;
+							::SbVec3f bodyCenter;
+							bodyMatrix.getTransform(bodyTranslation, bodyRotation, bodyScaleFactor, bodyScaleOrientation, bodyCenter);
+							for (int l = 0; l < 3; ++l)
+							{
+								if (::std::abs(bodyScaleFactor[l] - 1) > static_cast<::rl::math::Real>(1.0e-6))
+								{
+									throw Exception("rl::sg::XmlFactory::load() - bodyScaleFactor not supported in body '" + body->getName() + "'");
+								}
+							}
+						}
+						::rl::math::Transform frame;
+						for (int m = 0; m < 4; ++m)
+						{
+							for (int n = 0; n < 4; ++n)
+							{
+								frame(m, n) = bodyMatrix[n][m];
+							}
+						}
+						body->setFrame(frame);
+						if (static_cast<::SoFullPath*>(bodySearchAction.getPath())->getTail()->isOfType(::SoVRMLTransform::getClassTypeId()))
+						{
+							::SoVRMLTransform* bodyVrmlTransform = static_cast<::SoVRMLTransform*>(static_cast<::SoFullPath*>(bodySearchAction.getPath())->getTail());
+							for (int l = 0; l < 3; ++l)
+							{
+								body->center(l) = bodyVrmlTransform->center.getValue()[l];
+							}
+						}
+						::SoPathList pathList;
+						// shape
+						
+						::SoSearchAction shapeSearchAction;
+						shapeSearchAction.setInterest(::SoSearchAction::ALL);
+						shapeSearchAction.setType(::SoVRMLShape::getClassTypeId());
+						shapeSearchAction.apply(static_cast<::SoFullPath*>(bodySearchAction.getPath())->getTail());
+						
+						for (int l = 0; l < shapeSearchAction.getPaths().getLength(); ++l)
+						{
+							::SoFullPath* fullPath = static_cast<::SoFullPath*>(shapeSearchAction.getPaths()[l]);
+						
+							if (fullPath->getLength() > 1)
+							{
+								fullPath = static_cast<::SoFullPath*>(shapeSearchAction.getPaths()[l]->copy(1, static_cast<::SoFullPath*>(shapeSearchAction.getPaths()[l])->getLength() - 1));
+							}
+						
+							pathList.append(fullPath);
+						
+							::SoGetMatrixAction shapeGetMatrixAction(viewportRegion);
+							shapeGetMatrixAction.apply(fullPath);
+							::SbMatrix shapeMatrix = shapeGetMatrixAction.getMatrix();
+						
+							if (!scene->isScalingSupported())
+							{
+								::SbVec3f shapeTranslation;
+								::SbRotation shapeRotation;
+								::SbVec3f shapeScaleFactor;
+								::SbRotation shapeScaleOrientation;
+								::SbVec3f shapeCenter;
+								shapeMatrix.getTransform(shapeTranslation, shapeRotation, shapeScaleFactor, shapeScaleOrientation, shapeCenter);
+						
+								for (int m = 0; m < 3; ++m)
+								{
+									if (::std::abs(shapeScaleFactor[m] - 1) > static_cast<::rl::math::Real>(1.0e-6))
+									{
+										throw Exception("rl::sg::XmlFactory::load() - shapeScaleFactor not supported");
+									}
+								}
+							}
+						
+							::SoVRMLShape* shapeVrmlShape = static_cast<::SoVRMLShape*>(static_cast<::SoFullPath*>(shapeSearchAction.getPaths()[l])->getTail());
+						
+							mtx.lock();
+
+							Shape* shape = body->create(shapeVrmlShape);
+
+							mtx.unlock();
+
+							shape->setName(shapeVrmlShape->getName().getString());
+						
+							::rl::math::Transform transform;
+						
+							for (int m = 0; m < 4; ++m)
+							{
+								for (int n = 0; n < 4; ++n)
+								{
+									transform(m, n) = shapeMatrix[n][m];
+								}
+							}
+						
+							shape->setTransform(transform);
+						}
+					}
+				}
 				root->unref();
 			}
 		}
