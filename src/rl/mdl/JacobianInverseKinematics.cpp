@@ -67,6 +67,12 @@ namespace rl
 			return this->steps;
 		}
 		
+		::std::vector<::rl::math::Vector>*
+		JacobianInverseKinematics::GetVecq()
+		{
+			return &vecq;
+		}
+		
 		void
 		JacobianInverseKinematics::seed(const ::std::mt19937::result_type& value)
 		{
@@ -90,7 +96,7 @@ namespace rl
 		{
 			this->steps = steps;
 		}
-		
+
 		bool
 		JacobianInverseKinematics::solve()
 		{
@@ -106,6 +112,7 @@ namespace rl
 			
 			::rl::math::Vector rand(this->kinematic->getDof());
 			
+			vecq.clear();
 			do
 			{
 				if (attempt > 0)
@@ -137,7 +144,16 @@ namespace rl
 						
 						if (this->kinematic->isValid(q))
 						{
-							return true;
+							vecq.push_back(q);
+							for (::std::size_t k = 0; k < this->kinematic->getDof(); ++k)
+							{
+								rand(k) = this->randDistribution(this->randEngine);
+							}
+
+							q = this->kinematic->generatePositionUniform(rand);
+							this->kinematic->setPosition(q);
+							continue;
+							//return true;
 						}
 					}
 					
@@ -179,7 +195,14 @@ namespace rl
 			}
 			while (attempt++ < this->getRandomRestarts() && remaining > 0 && iteration < this->getIterations());
 			
-			return false;
+			if (vecq.size() == 0)
+			{
+				return false;
+			}
+			else
+			{
+				return true;
+			}
 		}
 	}
 }

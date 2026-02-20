@@ -69,6 +69,8 @@ namespace rl
 			
 			const ::std::size_t& getSteps() const;
 			
+			::std::vector<::rl::math::Vector>* GetVecq();
+			
 			void seed(const ::std::mt19937::result_type& value);
 			
 			void setDelta(const ::rl::math::Real& delta);
@@ -91,6 +93,8 @@ namespace rl
 			::std::mt19937 randEngine;
 			
 			::std::size_t steps;
+
+			::std::vector<::rl::math::Vector> vecq;
 		};
 	}
 }
