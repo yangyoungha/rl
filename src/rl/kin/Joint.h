@@ -28,6 +28,7 @@
 #define RL_KIN_JOINT_H
 
 #include <unordered_set>
+#include <boost/graph/adjacency_list.hpp>
 #include <rl/math/Units.h>
 
 #include "Transform.h"
@@ -39,6 +40,15 @@ namespace rl
 		class RL_KIN_EXPORT Joint : public Transform
 		{
 		public:
+			typedef ::boost::adjacency_list<
+				::boost::listS,
+				::boost::listS,
+				::boost::bidirectionalS,
+				::boost::listS
+			> Tree;
+			
+			typedef Tree::vertex_descriptor Vertex;
+			
 			Joint();
 			
 			virtual ~Joint();
@@ -61,7 +71,7 @@ namespace rl
 			
 			::rl::math::Real d;
 			
-			::std::unordered_set<::std::size_t> leaves;
+			::std::unordered_set<Vertex> leaves;
 			
 			::rl::math::Real max;
 			
